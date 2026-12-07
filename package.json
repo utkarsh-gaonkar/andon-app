@@ -1,0 +1,26 @@
+{
+  "name": "andon",
+  "version": "1.0.0",
+  "description": "Andon \u2014 field failure lineage and exposure for manufacturing quality teams",
+  "private": true,
+  "license": "MIT",
+  "dependencies": {
+    "@forge/api": "^6.0.0",
+    "@forge/bridge": "^7.5.0",
+    "@forge/react": "^12.6.1",
+    "@forge/resolver": "^1.6.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "js-yaml": "^4.1.0"
+  },
+  "scripts": {
+    "test": "npm run build:test && node test/handlers.test.mjs && node test/exposure.test.mjs",
+    "build:test": "esbuild src/resolvers/index.js --bundle --platform=node --format=esm --external:@forge/api --external:@forge/react --outfile=test/build/resolvers.mjs --log-level=error && esbuild src/actions/index.js --bundle --platform=node --format=esm --external:@forge/api --external:@forge/react --outfile=test/build/actions.mjs --log-level=error && esbuild src/lib/andon.js --bundle --platform=node --format=esm --external:@forge/api --outfile=test/build/lib.mjs --log-level=error",
+    "deploy": "forge deploy",
+    "install:demo": "forge install --demo-site",
+    "lint": "esbuild src/index.jsx --bundle --format=esm --external:@forge/react --external:@forge/bridge --external:react --external:react-dom --outfile=/dev/null --log-level=error"
+  }
+}
