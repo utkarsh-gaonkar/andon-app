@@ -61,7 +61,8 @@ export async function twg(query, variables = {}) {
     }
     return { ok: true, data: json.data };
   } catch (e) {
-    return { ok: false, errors: [{ message: String(e && e.message ? e.message : e) }] };
+    const msg = String(e && e.message ? e.message : e);
+    return { ok: false, authError: /NEEDS_AUTHENTICATION|401|Authentication Required/i.test(msg), errors: [{ message: msg }] };
   }
 }
 
@@ -73,7 +74,7 @@ const nodes = (connection) =>
 
 /** Build a user ARI for the current user from the Jira `/myself` endpoint. */
 export async function currentUserAri() {
-  const res = await api.asUser().requestJira('/rest/api/3/myself');
+  const res = await api.asUser().requestJira(route`/rest/api/3/myself`);
   const me = await res.json();
   return `ari:cloud:identity::user/${me.accountId}`;
 }
@@ -110,8 +111,37 @@ export async function diagnose() {
   );
   out.probes.goals = probeResult(goals, 'atlassianUserGoalsAndProjects');
 
-  out.hint = 'EMPTY with a working transport almost always means the scope was never granted. See SETUP.md step 6.';
+  // Layer probes: Jira REST, Confluence REST, Teamwork Graph transport.
+  // A 401 in one and not the others tells us exactly where the token is failing.
+  out.probes.jiraRest = await probe(async () => {
+    const r = await api.asUser().requestJira(route`/rest/api/3/myself`);
+    if (r.status === 401) return 'AUTH 401 — your browser session likely expired; sign out and back in';
+    if (!r.ok) return `HTTP ${r.status}`;
+    const me = await r.json();
+    return `ok (${me.displayName})`;
+  });
+
+  out.probes.confluenceRest = await probe(async () => {
+    const r = await api.asUser().requestConfluence(route`/wiki/rest/api/space?limit=1`);
+    if (r.status === 401) return 'AUTH 401 — session or consent problem';
+    if (r.status === 403) return 'AUTH 403 — scope not granted (search:confluence / read:confluence-content.all)';
+    if (!r.ok) return `HTTP ${r.status}`;
+    return 'ok';
+  });
+
+  out.probes.graphTransport = echo.ok ? 'ok' : echo.authError ? 'AUTH 401 — token service refused' : 'failed';
+  out.hint = 'AUTH 401 anywhere means a session or consent problem, not a code bug. Sign out of the site and back in, then retry. EMPTY with a working transport means a scope was never granted.';
   return out;
+}
+
+async function probe(fn) {
+  try {
+    return await fn();
+  } catch (e) {
+    const msg = String(e && e.message ? e.message : e);
+    if (/NEEDS_AUTHENTICATION|401|Authentication Required/i.test(msg)) return 'AUTH 401 — token service refused';
+    return `error: ${msg.slice(0, 120)}`;
+  }
 }
 
 function probeResult(res, field) {
@@ -128,7 +158,7 @@ const ISSUE_FIELDS =
 
 export async function getIssue(issueKey) {
   const res = await api.asUser().requestJira(
-    `/rest/api/3/issue/${encodeURIComponent(issueKey)}?fields=${ISSUE_FIELDS}`
+    route`/rest/api/3/issue/${issueKey}?fields=${ISSUE_FIELDS}`
   );
   if (!res.ok) {
     throw new Error(
@@ -193,11 +223,10 @@ export async function findRelatedByLabels(issue, config) {
     `project = ${issue.fields.project.key} AND labels IN (${labelClauses.join(', ')}) ` +
     `AND key != ${issue.key} ORDER BY created ASC`;
 
-  // Plain string (not the `route` tag) so the JQL is not double-encoded.
+  // Use the `route` tag: Forge rejects plain strings, and route encodes query
+  // parameters exactly once (verified against @forge/api's safeUrl.js).
   const res = await api.asUser().requestJira(
-    `/rest/api/3/search/jql?jql=${encodeURIComponent(jql)}` +
-      `&fields=${encodeURIComponent('summary,status,created,labels,priority,issuetype,components')}` +
-      `&maxResults=50`
+    route`/rest/api/3/search/jql?jql=${jql}&fields=summary,status,created,labels,priority,issuetype,components&maxResults=50`
   );
   if (!res.ok) {
     return { meta, issues: [], error: `Sibling search failed (HTTP ${res.status})` };
@@ -212,7 +241,7 @@ export async function findRelatedByLabels(issue, config) {
 
 export async function searchConfluence(cql) {
   const res = await api.asUser().requestConfluence(
-    `/wiki/rest/api/content/search?cql=${encodeURIComponent(cql)}&limit=10&expand=version`
+    route`/wiki/rest/api/content/search?cql=${cql}&limit=10&expand=version`
   );
   if (!res.ok) return { ok: false, status: res.status, results: [] };
   const json = await res.json();
@@ -267,7 +296,7 @@ function classifyDecision(title = '') {
 const escapeCql = (s) => String(s).replace(/["\\]/g, ' ');
 
 export async function createConfluencePage(spaceKey, title, storageBody) {
-  const res = await api.asUser().requestConfluence('/wiki/rest/api/content', {
+  const res = await api.asUser().requestConfluence(route`/wiki/rest/api/content`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({

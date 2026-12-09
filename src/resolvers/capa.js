@@ -1,4 +1,4 @@
-import api from '@forge/api';
+import api, { route } from '@forge/api';
 import { buildLineage } from '../lib/andon';
 
 /**
@@ -41,7 +41,7 @@ export async function createCapaIssue(lineage, summaryOverride) {
     },
   };
 
-  const res = await api.asUser().requestJira('/rest/api/3/issue', {
+  const res = await api.asUser().requestJira(route`/rest/api/3/issue`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify(body),
@@ -55,7 +55,7 @@ export async function createCapaIssue(lineage, summaryOverride) {
 
   // Link it back to the failure so the lineage stays closed.
   try {
-    await api.asUser().requestJira('/rest/api/3/issueLink', {
+    await api.asUser().requestJira(route`/rest/api/3/issueLink`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({

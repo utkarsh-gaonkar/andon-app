@@ -380,17 +380,31 @@ const SettingsView = ({ config, onSave, diagnosing, diagnosis, onDiagnose }) => 
             {diagnosing ? 'Checking…' : 'Test connections'}
           </Button>
           {diagnosis ? (
-            <Stack space="space.050">
+            <Stack space="space.100">
               <Inline space="space.100">
                 <Text weight="medium">Transport</Text>
                 <Text>{diagnosis.transport}</Text>
               </Inline>
               {Object.entries(diagnosis.probes || {}).map(([k, v]) => (
-                <Inline key={k} space="space.100">
+                <Inline key={k} space="space.100" shouldWrap>
                   <Text weight="medium">{k}</Text>
-                  <Text>{v}</Text>
+                  <Text>{String(v)}</Text>
                 </Inline>
               ))}
+              {String(JSON.stringify(diagnosis.probes || {})).includes('AUTH') ? (
+                <SectionMessage appearance="error" title="Authentication is failing, not the code">
+                  <Stack space="space.050">
+                    <Text>
+                      Forge could not obtain a token for you. Sign out of this site and sign back in,
+                      then press Test connections again.
+                    </Text>
+                    <Text size="small">
+                      401 = session expired. 403 = a scope was not granted to the installation.
+                    </Text>
+                  </Stack>
+                </SectionMessage>
+              ) : null}
+              {diagnosis.hint ? <Text size="small">{diagnosis.hint}</Text> : null}
             </Stack>
           ) : null}
         </Stack>

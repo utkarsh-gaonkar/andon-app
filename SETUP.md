@@ -144,8 +144,13 @@ A ready-to-use `skill.md` for third-party agents is in `skill/SKILL.md`.
 ## Local checks
 
 ```bash
-npm test        # handler wiring + exposure engine unit tests
-forge deploy    # bundles and validates the manifest
+npm run verify   # version guard + UI lint + handler wiring + unit tests
+forge deploy     # bundles and validates the manifest
 ```
+
+> **Never run `npm audit fix --force`.** It is semver-blind and downgrades
+> `@forge/react` to 10.x, silently replacing UI Kit 2 components with
+> incompatible UI Kit 1 ones. The version guard in `npm run verify` catches it.
+> Recovery: [`FIX-DEPENDENCIES.md`](./FIX-DEPENDENCIES.md).
 
 `npm test` verifies that every `handler:` path in `manifest.yml` resolves to a real export, that every action points at a declared function, and that every MCP tool maps to a real action. Run it before every deploy — it catches the class of mistake that wastes an hour.

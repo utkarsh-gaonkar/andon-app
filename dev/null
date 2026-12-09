@@ -1,0 +1,213 @@
+// src/index.jsx
+import React, { useEffect, useState, useCallback } from "react";
+import ForgeReconciler, {
+  Text,
+  Heading,
+  Box,
+  Stack,
+  Inline,
+  Button,
+  Lozenge,
+  Spinner,
+  SectionMessage,
+  EmptyState,
+  DynamicTable,
+  Tabs,
+  TabList,
+  Tab,
+  TabPanel,
+  Textfield,
+  Form,
+  FormSection,
+  FormFooter
+} from "@forge/react";
+import { invoke } from "@forge/bridge";
+var fmt = (iso) => iso ? new Date(iso).toISOString().slice(0, 10) : "\u2014";
+var severityLozenge = (severity) => {
+  const map = {
+    critical: { appearance: "removed", label: "Critical" },
+    high: { appearance: "moved", label: "High" },
+    medium: { appearance: "inprogress", label: "Medium" },
+    low: { appearance: "success", label: "Low" }
+  };
+  const s = map[severity] || map.low;
+  return /* @__PURE__ */ React.createElement(Lozenge, { appearance: s.appearance, isBold: true }, s.label);
+};
+var statusLozenge = (category) => {
+  const map = { done: "success", indeterminate: "inprogress", new: "default", undefined: "default" };
+  return /* @__PURE__ */ React.createElement(Lozenge, { appearance: map[category] || "default" }, category === "indeterminate" ? "In progress" : category === "new" ? "To do" : "Done");
+};
+var Metric = ({ label, value, hint }) => /* @__PURE__ */ React.createElement(Stack, { space: "space.050" }, /* @__PURE__ */ React.createElement(Text, { size: "small", weight: "medium" }, label), /* @__PURE__ */ React.createElement(Heading, { size: "large", as: "h3" }, String(value)), hint ? /* @__PURE__ */ React.createElement(Text, { size: "small" }, hint) : null);
+var Section = ({ title, children, description }) => /* @__PURE__ */ React.createElement(Stack, { space: "space.100" }, /* @__PURE__ */ React.createElement(Stack, { space: "space.025" }, /* @__PURE__ */ React.createElement(Heading, { size: "small", as: "h3" }, title), description ? /* @__PURE__ */ React.createElement(Text, { size: "small" }, description) : null), children);
+var LineageView = ({ lineage }) => {
+  const meta = lineage.meta || {};
+  const tagged = [
+    ...(meta.partRevisions || []).map((v) => ({ label: `Part rev ${v}`, kind: "part" })),
+    ...(meta.supplierLots || []).map((v) => ({ label: `Lot ${v}`, kind: "lot" })),
+    ...(meta.programs || []).map((v) => ({ label: `Program ${v}`, kind: "program" }))
+  ];
+  return /* @__PURE__ */ React.createElement(Stack, { space: "space.300" }, /* @__PURE__ */ React.createElement(Section, { title: "What is affected", description: "Every issue that shares a part revision, supplier lot or failure mode with this one." }, tagged.length ? /* @__PURE__ */ React.createElement(Inline, { space: "space.050", shouldWrap: true }, tagged.map((t) => /* @__PURE__ */ React.createElement(Lozenge, { key: t.label, appearance: "default" }, t.label))) : /* @__PURE__ */ React.createElement(SectionMessage, { appearance: "warning", title: "No lineage tags on this issue" }, /* @__PURE__ */ React.createElement(Text, null, "This issue has no part, lot or failure-mode labels, so Andon cannot compute a lineage. Tag the issue (for example ", /* @__PURE__ */ React.createElement(Text, { as: "code" }, "lot:L-2291"), ") or load the demo factory from Settings."))), /* @__PURE__ */ React.createElement(Section, { title: `Sibling signals (${lineage.related.length})`, description: "The same failure showing up elsewhere \u2014 the earliest of these is usually the one that was missed." }, lineage.related.length ? /* @__PURE__ */ React.createElement(
+    DynamicTable,
+    {
+      head: { key: { content: "Issue" }, created: { content: "First seen" }, status: { content: "Status" } },
+      rows: lineage.related.slice(0, 15).map((r) => ({
+        key: { content: /* @__PURE__ */ React.createElement(Text, { weight: "medium" }, r.key) },
+        created: { content: /* @__PURE__ */ React.createElement(Text, null, fmt(r.created)) },
+        status: { content: /* @__PURE__ */ React.createElement(Text, null, r.status) }
+      })),
+      rowsPerPage: 8
+    }
+  ) : /* @__PURE__ */ React.createElement(Text, null, "No sibling signals found. For this failure, the lineage is a single point.")), /* @__PURE__ */ React.createElement(Section, { title: "Accountable people", description: "Not just the assignee \u2014 who owns the work and who made the last call on it." }, /* @__PURE__ */ React.createElement(Stack, { space: "space.100" }, /* @__PURE__ */ React.createElement(Inline, { space: "space.100", alignBlock: "center" }, /* @__PURE__ */ React.createElement(Text, { size: "small", weight: "medium" }, "Owner"), /* @__PURE__ */ React.createElement(Text, null, lineage.accountable.owner || "Unassigned")), lineage.team ? /* @__PURE__ */ React.createElement(Inline, { space: "space.100", alignBlock: "center" }, /* @__PURE__ */ React.createElement(Text, { size: "small", weight: "medium" }, "Team"), /* @__PURE__ */ React.createElement(Text, null, lineage.team.name)) : /* @__PURE__ */ React.createElement(Text, { size: "small" }, "Owning team could not be resolved from Teamwork Graph."), lineage.accountable.decider ? /* @__PURE__ */ React.createElement(Inline, { space: "space.100", alignBlock: "center" }, /* @__PURE__ */ React.createElement(Text, { size: "small", weight: "medium" }, "Last decision by"), /* @__PURE__ */ React.createElement(Text, null, lineage.accountable.decider)) : null, lineage.team && lineage.team.members && lineage.team.members.length ? /* @__PURE__ */ React.createElement(Stack, { space: "space.050" }, /* @__PURE__ */ React.createElement(Text, { size: "small", weight: "medium" }, "Team members"), /* @__PURE__ */ React.createElement(Inline, { space: "space.050", shouldWrap: true }, lineage.team.members.map((m) => /* @__PURE__ */ React.createElement(Lozenge, { key: m.id }, m.name)))) : null)), /* @__PURE__ */ React.createElement(Section, { title: "Linked work" }, lineage.linked.length ? /* @__PURE__ */ React.createElement(Stack, { space: "space.050" }, lineage.linked.map((l) => /* @__PURE__ */ React.createElement(Inline, { key: l.key, space: "space.100", alignBlock: "center", shouldWrap: true }, /* @__PURE__ */ React.createElement(Text, { weight: "medium" }, l.key), /* @__PURE__ */ React.createElement(Text, { size: "small" }, l.type), /* @__PURE__ */ React.createElement(Text, null, l.summary)))) : /* @__PURE__ */ React.createElement(Text, null, "No explicitly linked issues.")), /* @__PURE__ */ React.createElement(Section, { title: "Goals this work rolls up to", description: "From Teamwork Graph \u2014 the outcome the org actually cares about." }, lineage.goals.length ? /* @__PURE__ */ React.createElement(Stack, { space: "space.050" }, lineage.goals.map((g) => /* @__PURE__ */ React.createElement(Inline, { key: g.id, space: "space.100", alignBlock: "center" }, /* @__PURE__ */ React.createElement(Text, null, g.name), /* @__PURE__ */ React.createElement(Text, { size: "small" }, g.kind)))) : /* @__PURE__ */ React.createElement(Text, null, "No linked goals found. Grant the Teamwork Graph goal scope, or link this issue to a goal in Jira.")));
+};
+var ExposureView = ({ lineage, exposure }) => /* @__PURE__ */ React.createElement(Stack, { space: "space.300" }, /* @__PURE__ */ React.createElement(Inline, { space: "space.100", alignBlock: "center", shouldWrap: true }, /* @__PURE__ */ React.createElement(Text, { weight: "medium" }, "Exposure"), severityLozenge(exposure.severity)), /* @__PURE__ */ React.createElement(Inline, { space: "space.400", shouldWrap: true }, /* @__PURE__ */ React.createElement(Metric, { label: "Days since first signal", value: exposure.latencyDays }), /* @__PURE__ */ React.createElement(Metric, { label: "Signals in lineage", value: exposure.totalSignals }), /* @__PURE__ */ React.createElement(Metric, { label: "Population", value: exposure.estimatedPopulation })), /* @__PURE__ */ React.createElement(SectionMessage, { appearance: exposure.latencyDays > 30 ? "warning" : "info", title: "The missed signal" }, /* @__PURE__ */ React.createElement(Text, null, exposure.earliestSignal ? `The earliest observable signal was ${exposure.earliestSignal.key} on ${fmt(exposure.earliestSignal.created)}. It took ${exposure.latencyDays} days for this lineage to be looked at as a whole.` : "No dated signal was found in this lineage.")), /* @__PURE__ */ React.createElement(Section, { title: "Signal timeline", description: "Day offset from the first time this failure mode appeared anywhere in the project." }, /* @__PURE__ */ React.createElement(
+  DynamicTable,
+  {
+    head: { offset: { content: "Day" }, key: { content: "Issue" }, seen: { content: "First seen" } },
+    rows: exposure.timeline.map((t) => ({
+      offset: { content: /* @__PURE__ */ React.createElement(Text, { weight: t.isRoot ? "bold" : void 0 }, `+${t.dayOffset}`) },
+      key: { content: /* @__PURE__ */ React.createElement(Text, { weight: t.isRoot ? "bold" : void 0 }, t.isRoot ? `${t.key} (root)` : t.key) },
+      seen: { content: /* @__PURE__ */ React.createElement(Text, null, fmt(t.created)) }
+    })),
+    rowsPerPage: 10
+  }
+)), /* @__PURE__ */ React.createElement(Section, { title: "What is at risk", description: "Part revisions and supplier lots implicated across the lineage." }, /* @__PURE__ */ React.createElement(Stack, { space: "space.100" }, /* @__PURE__ */ React.createElement(Inline, { space: "space.050", shouldWrap: true }, (exposure.partRevisions.length ? exposure.partRevisions : ["untagged"]).map((p) => /* @__PURE__ */ React.createElement(Lozenge, { key: p, appearance: p === "untagged" ? "default" : "moved" }, "Part rev ", p))), /* @__PURE__ */ React.createElement(Inline, { space: "space.050", shouldWrap: true }, (exposure.lots.length ? exposure.lots : ["untagged"]).map((l) => /* @__PURE__ */ React.createElement(Lozenge, { key: l, appearance: l === "untagged" ? "default" : "removed" }, "Lot ", l))))), lineage.health.warnings.length ? /* @__PURE__ */ React.createElement(SectionMessage, { appearance: "discovery", title: "Partial data" }, /* @__PURE__ */ React.createElement(Text, null, lineage.health.warnings.join(" \xB7 "))) : null);
+var DecisionsView = ({ lineage, onPublish, publishing, published }) => /* @__PURE__ */ React.createElement(Stack, { space: "space.300" }, /* @__PURE__ */ React.createElement(
+  Section,
+  {
+    title: `Prior decisions on record (${lineage.priorDecisions.length})`,
+    description: "Check these before proposing a new corrective action. Re-litigating a settled decision is the most expensive mistake in quality."
+  },
+  lineage.priorDecisions.length ? /* @__PURE__ */ React.createElement(Stack, { space: "space.150" }, lineage.priorDecisions.map((p) => /* @__PURE__ */ React.createElement(Stack, { key: p.id, space: "space.025" }, /* @__PURE__ */ React.createElement(Inline, { space: "space.100", alignBlock: "center", shouldWrap: true }, /* @__PURE__ */ React.createElement(Lozenge, { appearance: "default" }, p.kind), p.lastModified ? /* @__PURE__ */ React.createElement(Text, { size: "small" }, fmt(p.lastModified)) : null), /* @__PURE__ */ React.createElement(Text, { weight: "medium" }, p.title), p.author ? /* @__PURE__ */ React.createElement(Text, { size: "small" }, p.author) : null))) : /* @__PURE__ */ React.createElement(SectionMessage, { appearance: "info", title: "Nothing on record" }, /* @__PURE__ */ React.createElement(Text, null, "No prior CAPA, change request or decision record was found for this failure mode. That materially changes the triage: there is no settled position to defer to."))
+), /* @__PURE__ */ React.createElement(Section, { title: "Act on it", description: "Generate the artefact a quality manager actually needs." }, /* @__PURE__ */ React.createElement(Stack, { space: "space.100" }, /* @__PURE__ */ React.createElement(Button, { appearance: "primary", onClick: onPublish, isDisabled: publishing }, publishing ? "Publishing\u2026" : "Generate quality alert page"), published ? /* @__PURE__ */ React.createElement(SectionMessage, { appearance: "success", title: "Quality alert created" }, /* @__PURE__ */ React.createElement(Text, null, published.title)) : /* @__PURE__ */ React.createElement(Text, { size: "small" }, "Creates a Confluence page in your configured space containing the failure lineage, the exposure assessment and every prior decision record, ready for review."))));
+var SettingsView = ({ config, onSave, diagnosing, diagnosis, onDiagnose }) => {
+  const [form, setForm] = useState(config || {});
+  const [seeding, setSeeding] = useState(false);
+  const [seedResult, setSeedResult] = useState(null);
+  const [seedError, setSeedError] = useState(null);
+  useEffect(() => {
+    setForm(config || {});
+  }, [config]);
+  const runSeed = async () => {
+    setSeeding(true);
+    setSeedError(null);
+    try {
+      setSeedResult(await invoke("seedDemo"));
+    } catch (e) {
+      setSeedError(String(e && e.message ? e.message : e));
+    } finally {
+      setSeeding(false);
+    }
+  };
+  const onSubmit = (e) => {
+    if (e && e.preventDefault) e.preventDefault();
+    onSave(form);
+  };
+  return /* @__PURE__ */ React.createElement(Stack, { space: "space.300" }, /* @__PURE__ */ React.createElement(Form, { onSubmit }, /* @__PURE__ */ React.createElement(FormSection, null, /* @__PURE__ */ React.createElement(Stack, { space: "space.200" }, /* @__PURE__ */ React.createElement(Stack, { space: "space.050" }, /* @__PURE__ */ React.createElement(Text, { weight: "medium" }, "Jira project key"), /* @__PURE__ */ React.createElement(
+    Textfield,
+    {
+      name: "projectKey",
+      defaultValue: form.projectKey || "CH",
+      placeholder: "CH",
+      onChange: (e) => setForm({ ...form, projectKey: e.target.value })
+    }
+  ), /* @__PURE__ */ React.createElement(Text, { size: "small" }, "The project where quality issues live.")), /* @__PURE__ */ React.createElement(Stack, { space: "space.050" }, /* @__PURE__ */ React.createElement(Text, { weight: "medium" }, "Confluence space key"), /* @__PURE__ */ React.createElement(
+    Textfield,
+    {
+      name: "spaceKey",
+      defaultValue: form.spaceKey || "QUAL",
+      placeholder: "QUAL",
+      onChange: (e) => setForm({ ...form, spaceKey: e.target.value })
+    }
+  ), /* @__PURE__ */ React.createElement(Text, { size: "small" }, "Where Andon reads prior decisions and writes quality alerts.")))), /* @__PURE__ */ React.createElement(FormFooter, null, /* @__PURE__ */ React.createElement(Button, { appearance: "primary", type: "submit", onClick: onSubmit }, "Save settings"))), /* @__PURE__ */ React.createElement(
+    Section,
+    {
+      title: "Demo factory",
+      description: "Builds a realistic field-failure scenario \u2014 8 linked issues and 3 decision records \u2014 in about a minute. Use this to see Andon working before you have your own data."
+    },
+    /* @__PURE__ */ React.createElement(Stack, { space: "space.100" }, /* @__PURE__ */ React.createElement(Button, { appearance: "primary", onClick: runSeed, isDisabled: seeding }, seeding ? "Building scenario\u2026" : "Load demo scenario"), seedResult ? /* @__PURE__ */ React.createElement(SectionMessage, { appearance: "success", title: `Scenario created in ${seedResult.projectKey}` }, /* @__PURE__ */ React.createElement(Stack, { space: "space.100" }, /* @__PURE__ */ React.createElement(Text, null, "Open ", /* @__PURE__ */ React.createElement(Text, { weight: "medium" }, seedResult.startHere), " in Jira and it will appear as an Andon Cord panel. That is the root field failure \u2014 the panel traces everything else from it."), /* @__PURE__ */ React.createElement(Text, { size: "small" }, "Also created 3 decision records in space ", seedResult.spaceKey, "."))) : null, seedError ? /* @__PURE__ */ React.createElement(SectionMessage, { appearance: "error", title: "Could not build scenario" }, /* @__PURE__ */ React.createElement(Text, null, seedError)) : null)
+  ), /* @__PURE__ */ React.createElement(Section, { title: "Connection check", description: "Run this first if results look empty. Missing Teamwork Graph scopes fail silently rather than raising an error." }, /* @__PURE__ */ React.createElement(Stack, { space: "space.100" }, /* @__PURE__ */ React.createElement(Button, { appearance: "subtle", onClick: onDiagnose, isDisabled: diagnosing }, diagnosing ? "Checking\u2026" : "Test connections"), diagnosis ? /* @__PURE__ */ React.createElement(Stack, { space: "space.100" }, /* @__PURE__ */ React.createElement(Inline, { space: "space.100" }, /* @__PURE__ */ React.createElement(Text, { weight: "medium" }, "Transport"), /* @__PURE__ */ React.createElement(Text, null, diagnosis.transport)), Object.entries(diagnosis.probes || {}).map(([k, v]) => /* @__PURE__ */ React.createElement(Inline, { key: k, space: "space.100", shouldWrap: true }, /* @__PURE__ */ React.createElement(Text, { weight: "medium" }, k), /* @__PURE__ */ React.createElement(Text, null, String(v)))), String(JSON.stringify(diagnosis.probes || {})).includes("AUTH") ? /* @__PURE__ */ React.createElement(SectionMessage, { appearance: "error", title: "Authentication is failing, not the code" }, /* @__PURE__ */ React.createElement(Stack, { space: "space.050" }, /* @__PURE__ */ React.createElement(Text, null, "Forge could not obtain a token for you. Sign out of this site and sign back in, then press Test connections again."), /* @__PURE__ */ React.createElement(Text, { size: "small" }, "401 = session expired. 403 = a scope was not granted to the installation."))) : null, diagnosis.hint ? /* @__PURE__ */ React.createElement(Text, { size: "small" }, diagnosis.hint) : null) : null)));
+};
+var App = () => {
+  const [state, setState] = useState({ status: "loading" });
+  const [config, setConfig] = useState(null);
+  const [publishing, setPublishing] = useState(false);
+  const [published, setPublished] = useState(null);
+  const [diagnosing, setDiagnosing] = useState(false);
+  const [diagnosis, setDiagnosis] = useState(null);
+  const load = useCallback(async () => {
+    setState({ status: "loading" });
+    try {
+      const res = await invoke("getLineage");
+      setState({ status: "ready", ...res });
+    } catch (e) {
+      setState({ status: "error", message: String(e && e.message ? e.message : e) });
+    }
+  }, []);
+  useEffect(() => {
+    load();
+  }, [load]);
+  useEffect(() => {
+    invoke("getConfig").then(setConfig).catch(() => setConfig({}));
+  }, []);
+  const saveConfig = async (next) => {
+    const saved = await invoke("saveConfig", next);
+    setConfig(saved);
+  };
+  const publish = async () => {
+    setPublishing(true);
+    try {
+      const page = await invoke("publishQualityAlert");
+      setPublished(page);
+    } catch (e) {
+      setState({ ...state, status: "error", message: String(e && e.message ? e.message : e) });
+    } finally {
+      setPublishing(false);
+    }
+  };
+  const diagnose = async () => {
+    setDiagnosing(true);
+    try {
+      setDiagnosis(await invoke("diagnose"));
+    } catch (e) {
+      setDiagnosis({ transport: "failed", probes: {}, error: String(e) });
+    } finally {
+      setDiagnosing(false);
+    }
+  };
+  if (state.status === "loading") {
+    return /* @__PURE__ */ React.createElement(Box, { padding: "space.400" }, /* @__PURE__ */ React.createElement(Stack, { space: "space.200", alignInline: "center", alignBlock: "center" }, /* @__PURE__ */ React.createElement(Spinner, { size: "large" }), /* @__PURE__ */ React.createElement(Text, { weight: "medium" }, "Tracing failure lineage\u2026"), /* @__PURE__ */ React.createElement(Text, { size: "small" }, "Reading sibling signals, goals and prior decisions.")));
+  }
+  if (state.status === "error") {
+    return /* @__PURE__ */ React.createElement(Box, { padding: "space.200" }, /* @__PURE__ */ React.createElement(SectionMessage, { appearance: "error", title: "Could not trace this failure" }, /* @__PURE__ */ React.createElement(Stack, { space: "space.100" }, /* @__PURE__ */ React.createElement(Text, null, state.message), /* @__PURE__ */ React.createElement(Button, { appearance: "primary", onClick: load }, "Try again"))));
+  }
+  const { lineage, exposure } = state;
+  const hasNoLineage = !lineage.meta.partRevisions.length && !lineage.meta.supplierLots.length && !lineage.meta.failureModes.length;
+  return /* @__PURE__ */ React.createElement(Box, { padding: "space.200" }, /* @__PURE__ */ React.createElement(Stack, { space: "space.200" }, /* @__PURE__ */ React.createElement(Stack, { space: "space.050" }, /* @__PURE__ */ React.createElement(Inline, { space: "space.100", alignBlock: "center", spread: "space-between" }, /* @__PURE__ */ React.createElement(Heading, { size: "medium", as: "h2" }, "Andon Cord"), statusLozenge(lineage.root.statusCategory)), /* @__PURE__ */ React.createElement(Text, { size: "small", weight: "medium" }, lineage.root.key), /* @__PURE__ */ React.createElement(Text, null, lineage.root.summary)), /* @__PURE__ */ React.createElement(Tabs, { id: "andon-tabs" }, /* @__PURE__ */ React.createElement(TabList, null, /* @__PURE__ */ React.createElement(Tab, null, "Lineage"), /* @__PURE__ */ React.createElement(Tab, null, "Exposure"), /* @__PURE__ */ React.createElement(Tab, null, "Decisions"), /* @__PURE__ */ React.createElement(Tab, null, "Settings")), /* @__PURE__ */ React.createElement(TabPanel, null, /* @__PURE__ */ React.createElement(Box, { paddingBlockStart: "space.200" }, hasNoLineage ? /* @__PURE__ */ React.createElement(
+    EmptyState,
+    {
+      header: "This issue has no failure lineage yet",
+      description: "Andon traces failures through part revisions, supplier lots and failure modes. Add a label such as lot:L-2291 to this issue \u2014 or open the Settings tab and load the demo scenario to see it working immediately.",
+      primaryAction: /* @__PURE__ */ React.createElement(Button, { appearance: "primary", onClick: load }, "Re-check")
+    }
+  ) : /* @__PURE__ */ React.createElement(LineageView, { lineage }))), /* @__PURE__ */ React.createElement(TabPanel, null, /* @__PURE__ */ React.createElement(Box, { paddingBlockStart: "space.200" }, hasNoLineage ? /* @__PURE__ */ React.createElement(Text, null, "Exposure cannot be computed until this issue carries a lineage tag.") : /* @__PURE__ */ React.createElement(ExposureView, { lineage, exposure }))), /* @__PURE__ */ React.createElement(TabPanel, null, /* @__PURE__ */ React.createElement(Box, { paddingBlockStart: "space.200" }, /* @__PURE__ */ React.createElement(
+    DecisionsView,
+    {
+      lineage,
+      onPublish: publish,
+      publishing,
+      published
+    }
+  ))), /* @__PURE__ */ React.createElement(TabPanel, null, /* @__PURE__ */ React.createElement(Box, { paddingBlockStart: "space.200" }, /* @__PURE__ */ React.createElement(
+    SettingsView,
+    {
+      config,
+      onSave: saveConfig,
+      diagnosing,
+      diagnosis,
+      onDiagnose: diagnose
+    }
+  ))))));
+};
+ForgeReconciler.render(
+  /* @__PURE__ */ React.createElement(React.StrictMode, null, /* @__PURE__ */ React.createElement(App, null))
+);

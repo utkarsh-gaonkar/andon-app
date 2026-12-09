@@ -6,6 +6,19 @@ modules:
         function: resolver
       render: native
       title: Andon Cord
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  # A second, more discoverable surface. An issue panel only appears after its
+  # button is clicked (and only for users who can edit the issue), which is easy
+  # to miss. An issue context panel is an always-visible labelled row that
+  # expands in place — same component, same resolver.
+  jira:issueContext:
+    - key: andon-cord-context
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: Failure lineage
       label: Andon Cord
       icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
 
@@ -26,7 +39,6 @@ modules:
         - andon-find-prior-decisions
         - andon-draft-quality-alert
         - andon-create-capa
-      followUpPrompt: |
 
   # ---- Bonus: Best app with Atlassian MCP ----
   rovo:mcp:
@@ -46,9 +58,8 @@ modules:
       actionVerb: GET
       description: >
         Given a Jira issue key for a field failure or defect, traverse the full
-        failure lineage: the part revision, supplier lot, linked defects, epic,
-        goal, owning team and accountable people. Use this first, before any
-        other Andon action, whenever a user asks you to triage a failure.
+        failure lineage: part revision, supplier lot, linked defects, epic, goal,
+        owning team and accountable people. Call this first when triaging.
       inputs:
         issueKey:
           title: Issue key
@@ -62,8 +73,8 @@ modules:
       actionVerb: GET
       description: >
         Compute how exposed the organisation is to a field failure: when the
-        earliest observable signal appeared, how many days passed before the
-        failure was acted on, and the affected population.
+        earliest observable signal appeared, how many days passed before it was
+        acted on, and the affected population.
       inputs:
         issueKey:
           title: Issue key
@@ -78,8 +89,7 @@ modules:
       description: >
         Find what the organisation already decided about this failure mode:
         prior CAPAs, engineering change requests and design decision records in
-        Confluence, with citations. Use this to avoid re-litigating a settled
-        decision.
+        Confluence, with citations. Use this to avoid re-litigating a decision.
       inputs:
         issueKey:
           title: Issue key
@@ -93,7 +103,7 @@ modules:
       actionVerb: CREATE
       description: >
         Generate a Confluence quality alert page from the failure lineage, ready
-        for a quality manager to publish.
+        for a quality manager to review and publish.
       inputs:
         issueKey:
           title: Issue key
@@ -106,8 +116,8 @@ modules:
       function: createCapa
       actionVerb: CREATE
       description: >
-        Create a corrective and preventive action (CAPA) issue linked to the
-        original field failure, carrying over the lineage context.
+        Create a corrective and preventive action issue linked to the original
+        field failure, carrying over the lineage context.
       inputs:
         issueKey:
           title: Issue key
@@ -118,7 +128,7 @@ modules:
           title: CAPA summary
           type: string
           required: false
-          description: Optional one-line summary for the CAPA. If omitted a summary is derived from the failure.
+          description: Optional one-line summary for the CAPA.
 
   function:
     - key: resolver
@@ -147,7 +157,9 @@ permissions:
     - read:jira-work
     - write:jira-work
     - read:jira-user
+    # Confluence: read content, search it, and write quality alerts
     - read:confluence-content.all
+    - search:confluence
     - write:confluence-content
     - storage:app
     # Teamwork Graph — per-object-type scopes (see SETUP.md)
@@ -159,7 +171,7 @@ permissions:
     - read:graph:page:confluence
 
 app:
-  id: PLACEHOLDER-APP-ID
+  id: ari:cloud:ecosystem::app/fccf0dfc-3ad5-4029-ad94-35fdd10a13c9
   rovo:
     tag: andon
     description: Triage field failures with the full failure lineage and exposure.

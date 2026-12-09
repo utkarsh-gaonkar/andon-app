@@ -1,4 +1,4 @@
-import api from '@forge/api';
+import api, { route } from '@forge/api';
 import { getConfig, setConfig } from './andon';
 
 /**
@@ -126,7 +126,7 @@ const jiraJson = async (path, body) => {
 async function resolveProject(preferred) {
   for (const key of [preferred, 'CH', 'QUAL', 'QMS', 'TEST', 'KAN', 'DEMO'].filter(Boolean)) {
     try {
-      const res = await api.asUser().requestJira(`/rest/api/3/project/${encodeURIComponent(key)}`);
+      const res = await api.asUser().requestJira(route`/rest/api/3/project/${key}`);
       if (res.ok) {
         const p = await res.json();
         return { key: p.key };
@@ -135,7 +135,7 @@ async function resolveProject(preferred) {
       /* try the next candidate */
     }
   }
-  const res = await api.asUser().requestJira('/rest/api/3/project/search?maxResults=1');
+  const res = await api.asUser().requestJira(route`/rest/api/3/project/search?maxResults=1`);
   if (res.ok) {
     const json = await res.json();
     const first = (json.values || [])[0];
@@ -148,7 +148,7 @@ async function resolveProject(preferred) {
 
 /** Pick a Confluence space we can write to. */
 async function resolveSpace(preferred) {
-  const res = await api.asUser().requestConfluence('/wiki/rest/api/space?limit=50');
+  const res = await api.asUser().requestConfluence(route`/wiki/rest/api/space?limit=50`);
   if (res.ok) {
     const json = await res.json();
     const spaces = json.results || [];
@@ -164,7 +164,7 @@ async function resolveSpace(preferred) {
 /** Find an issue type we are allowed to create in this project. */
 async function resolveIssueType(projectKey) {
   const res = await api.asUser().requestJira(
-    `/rest/api/3/issue/createmeta/${encodeURIComponent(projectKey)}/issuetypes?maxResults=50`
+    route`/rest/api/3/issue/createmeta/${projectKey}/issuetypes?maxResults=50`
   );
   if (res.ok) {
     const json = await res.json();
@@ -197,7 +197,7 @@ export async function seedDemoData() {
   // --- Confluence first: the decision records feed the panel immediately ---
   for (const page of DECISION_PAGES) {
     try {
-      const res = await api.asUser().requestConfluence('/wiki/rest/api/content', {
+      const res = await api.asUser().requestConfluence(route`/wiki/rest/api/content`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({
