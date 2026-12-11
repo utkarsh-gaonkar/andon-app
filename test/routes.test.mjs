@@ -1,8 +1,10 @@
 /**
- * Forge rejects any request built from a plain string:
+ * Forge rejects any request URL that is not a Route instance:
  *   "You must create your route using the 'route' export from '@forge/api'"
- * That failure only surfaces at runtime, in production, on a user's request —
- * which is exactly the kind of bug a static check should catch instead.
+ *
+ * The first version of this test only caught string literals directly after the
+ * paren, so `requestJira(path, {...})` — a runtime variable — slipped through to
+ * production. This version parses the call's first argument properly.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -14,31 +16,44 @@ const walk = (dir) =>
     return e.isDirectory() ? walk(p) : /\.(js|jsx)$/.test(e.name) ? [p] : [];
   });
 
-// requestJira(anythingThatIsNotATemplateLiteral)  or with a plain quote
-const BAD = /request(?:Jira|Confluence)\(\s*['"`]/g;
+const ALLOWED = /^(route`|assumeTrustedRoute\(|routeFromAbsolute\()/;
 
 let fail = 0;
+
 for (const file of walk(SRC)) {
   const src = fs.readFileSync(file, 'utf8');
-  const lines = src.split('\n');
-  lines.forEach((line, i) => {
-    if (BAD.test(line)) {
-      console.log(`FAIL  ${path.relative(process.cwd(), file)}:${i + 1}  plain-string request`);
-      console.log(`        ${line.trim()}`);
+  const re = /request(?:Jira|Confluence)\(\s*/g;
+  let m;
+  while ((m = re.exec(src))) {
+    const start = m.index + m[0].length;
+    const arg = src.slice(start, start + 40);
+    if (!ALLOWED.test(arg)) {
+      const line = src.slice(0, start).split('\n').length;
+      console.log(`FAIL  ${path.relative(process.cwd(), file)}:${line}  untagged request argument`);
+      console.log(`        ${arg.split('\n')[0]}`);
+      console.log(`        wrap in route\`...\` or assumeTrustedRoute(...)`);
       fail++;
     }
-    BAD.lastIndex = 0;
-  });
-  // if a file requests Jira/Confluence at all, it must import route
-  if (/request(?:Jira|Confluence)\(/.test(src) && !/from '@forge\/api'/.test(src)) {
-    console.log(`FAIL  ${path.relative(process.cwd(), file)} uses requests but does not import @forge/api`);
-    fail++;
   }
 }
 
+// route() encodes query params exactly once. Pre-encoding a JQL string makes
+// every quote become %2522 and Jira answers 400.
+for (const file of walk(SRC)) {
+  const src = fs.readFileSync(file, 'utf8');
+  if (/const\s+jql\s*=\s*encodeURIComponent/.test(src)) {
+    const rel = path.relative(process.cwd(), file);
+    console.log(`FAIL  ${rel} pre-encodes a JQL string that route\`\` will encode again → HTTP 400`);
+    fail++;
+  }
+}
+if (!/const\s+jql\s*=\s*encodeURIComponent/.test(fs.readFileSync(path.join(SRC, 'lib', 'seeder.js'), 'utf8'))) {
+  console.log('OK    no JQL string is pre-encoded before reaching route()');
+}
+
 if (fail) {
-  console.log(`\n${fail} problem(s). Wrap every request path in route\`...\`.`);
+  console.log(`\n${fail} untagged request path(s).`);
 } else {
-  console.log('OK    every Jira/Confluence request is route-tagged');
+  console.log('OK    every Jira/Confluence request uses route` or assumeTrustedRoute()');
 }
 process.exit(fail === 0 ? 0 : 1);

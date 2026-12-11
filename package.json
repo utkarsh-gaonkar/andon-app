@@ -19,7 +19,7 @@
   "scripts": {
     "test": "node test/versions.test.mjs && node test/routes.test.mjs && node test/structure.test.mjs && npm run build:test && node test/handlers.test.mjs && node test/exposure.test.mjs",
     "build:test": "esbuild src/resolvers/index.js --bundle --platform=node --format=esm --external:@forge/api --external:@forge/react --outfile=test/build/resolvers.mjs --log-level=error && esbuild src/actions/index.js --bundle --platform=node --format=esm --external:@forge/api --external:@forge/react --outfile=test/build/actions.mjs --log-level=error && esbuild src/lib/andon.js --bundle --platform=node --format=esm --external:@forge/api --outfile=test/build/lib.mjs --log-level=error",
-    "lint": "esbuild src/index.jsx --bundle --format=esm --external:@forge/react --external:@forge/bridge --external:react --external:react-dom --outfile=/dev/null --log-level=error",
+    "lint": "node test/lint-ui.mjs",
     "verify": "npm run lint && npm test",
     "deploy": "forge deploy",
     "install:demo": "forge install --demo-site"

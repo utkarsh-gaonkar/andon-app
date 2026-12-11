@@ -19,6 +19,7 @@ import ForgeReconciler, {
   Form,
   FormSection,
   FormFooter,
+  Checkbox,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
 
@@ -27,6 +28,38 @@ import { invoke } from '@forge/bridge';
 // ---------------------------------------------------------------------------
 
 const fmt = (iso) => (iso ? new Date(iso).toISOString().slice(0, 10) : '—');
+
+/**
+ * A component that throws takes its whole subtree with it, and in an issue
+ * panel that renders as an empty box with no explanation — indistinguishable
+ * from "no data". This turns a crash into a visible, reportable message.
+ */
+class TabBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <SectionMessage appearance="error" title="This tab could not render">
+          <Stack space="space.050">
+            <Text size="small">{String(this.state.error && this.state.error.message)}</Text>
+            <Text size="small">
+              The issue data loaded, so this is a rendering fault. Report it with the message above.
+            </Text>
+          </Stack>
+        </SectionMessage>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 const severityLozenge = (severity) => {
   const map = {
@@ -94,11 +127,20 @@ const LineageView = ({ lineage }) => {
       <Section title={`Sibling signals (${lineage.related.length})`} description="The same failure showing up elsewhere — the earliest of these is usually the one that was missed.">
         {lineage.related.length ? (
           <DynamicTable
-            head={{ key: { content: 'Issue' }, created: { content: 'First seen' }, status: { content: 'Status' } }}
-            rows={lineage.related.slice(0, 15).map((r) => ({
-              key: { content: <Text weight="medium">{r.key}</Text> },
-              created: { content: <Text>{fmt(r.created)}</Text> },
-              status: { content: <Text>{r.status}</Text> },
+            head={{
+              cells: [
+                { key: 'issue', content: 'Issue', width: 20 },
+                { key: 'seen', content: 'First seen', width: 25 },
+                { key: 'status', content: 'Status' },
+              ],
+            }}
+            rows={lineage.related.map((r) => ({
+              key: r.key,
+              cells: [
+                { key: 'issue', content: <Text weight="medium">{r.key}</Text> },
+                { key: 'seen', content: <Text>{fmt(r.created)}</Text> },
+                { key: 'status', content: <Text>{r.status}</Text> },
+              ],
             }))}
             rowsPerPage={8}
           />
@@ -189,6 +231,15 @@ const ExposureView = ({ lineage, exposure }) => (
       <Metric label="Population" value={exposure.estimatedPopulation} />
     </Inline>
 
+    {exposure.dateBasis ? (
+      <Text size="small" color="color.text.subtlest">
+        Dates from: {exposure.dateBasis}
+        {exposure.dateBasis === 'issue creation dates'
+          ? ' — add a first-observed:YYYY-MM-DD label to measure real exposure.'
+          : '.'}
+      </Text>
+    ) : null}
+
     <SectionMessage appearance={exposure.latencyDays > 30 ? 'warning' : 'info'} title="The missed signal">
       <Text>
         {exposure.earliestSignal
@@ -199,11 +250,20 @@ const ExposureView = ({ lineage, exposure }) => (
 
     <Section title="Signal timeline" description="Day offset from the first time this failure mode appeared anywhere in the project.">
       <DynamicTable
-        head={{ offset: { content: 'Day' }, key: { content: 'Issue' }, seen: { content: 'First seen' } }}
+        head={{
+          cells: [
+            { key: 'day', content: 'Day', width: 15 },
+            { key: 'issue', content: 'Issue', width: 40 },
+            { key: 'seen', content: 'First seen' },
+          ],
+        }}
         rows={exposure.timeline.map((t) => ({
-          offset: { content: <Text weight={t.isRoot ? 'bold' : undefined}>{`+${t.dayOffset}`}</Text> },
-          key: { content: <Text weight={t.isRoot ? 'bold' : undefined}>{t.isRoot ? `${t.key} (root)` : t.key}</Text> },
-          seen: { content: <Text>{fmt(t.created)}</Text> },
+          key: t.key,
+          cells: [
+            { key: 'day', content: <Text weight={t.isRoot ? 'bold' : undefined}>{`+${t.dayOffset}`}</Text> },
+            { key: 'issue', content: <Text weight={t.isRoot ? 'bold' : undefined}>{t.isRoot ? `${t.key} (root)` : t.key}</Text> },
+            { key: 'seen', content: <Text>{fmt(t.created)}</Text> },
+          ],
         }))}
         rowsPerPage={10}
       />
@@ -293,9 +353,42 @@ const SettingsView = ({ config, onSave, diagnosing, diagnosis, onDiagnose }) => 
   const [form, setForm] = useState(config || {});
   const [seeding, setSeeding] = useState(false);
   const [seedResult, setSeedResult] = useState(null);
+  const [clearing, setClearing] = useState(false);
   const [seedError, setSeedError] = useState(null);
 
   useEffect(() => { setForm(config || {}); }, [config]);
+
+  /**
+   * Clear loops until nothing remains. Each call deletes as much as it can
+   * inside Forge's 25s function limit and reports what is left, so a project
+   * with a hundred demo issues takes a few clicks instead of timing out.
+   */
+  const runClear = useCallback(async () => {
+    setClearing(true);
+    let total = 0;
+    try {
+      for (let pass = 0; pass < 12; pass++) {
+        const r = await invoke('clearDemo');
+        total += r.deleted || 0;
+        const remaining = r.remaining === null || r.remaining === undefined ? 0 : r.remaining;
+        if (remaining === 0) {
+          setSeedResult({
+            ok: false,
+            errors: [
+              `Cleared ${total} issue(s).` +
+                (r.errors && r.errors.length ? ` Problems: ${r.errors.join(' · ')}` : ' Project is clean.'),
+            ],
+          });
+          break;
+        }
+        setSeedResult({ ok: false, errors: [`Cleared ${total} so far, ${remaining} to go…`] });
+      }
+    } catch (e) {
+      setSeedResult({ ok: false, errors: [`Cleared ${total}. ${String(e.message || e)}`] });
+    } finally {
+      setClearing(false);
+    }
+  }, []);
 
   const runSeed = async () => {
     setSeeding(true);
@@ -340,6 +433,16 @@ const SettingsView = ({ config, onSave, diagnosing, diagnosis, onDiagnose }) => 
               />
               <Text size="small">Where Andon reads prior decisions and writes quality alerts.</Text>
             </Stack>
+            <Checkbox
+              name="useTeamworkGraph"
+              label="Use Teamwork Graph for lineage"
+              isChecked={Boolean(form.useTeamworkGraph)}
+              onChange={(e) => setForm({ ...form, useTeamworkGraph: e.target.checked })}
+            />
+            <Text size="small">
+              Teamwork Graph is EAP and must be allowlisted for this app. Off by default; lineage comes
+              from Forge Storage. Turn on only after Atlassian grants access.
+            </Text>
           </Stack>
         </FormSection>
         <FormFooter>
@@ -352,17 +455,43 @@ const SettingsView = ({ config, onSave, diagnosing, diagnosis, onDiagnose }) => 
         description="Builds a realistic field-failure scenario — 8 linked issues and 3 decision records — in about a minute. Use this to see Andon working before you have your own data."
       >
         <Stack space="space.100">
-          <Button appearance="primary" onClick={runSeed} isDisabled={seeding}>
-            {seeding ? 'Building scenario…' : 'Load demo scenario'}
-          </Button>
-          {seedResult ? (
-            <SectionMessage appearance="success" title={`Scenario created in ${seedResult.projectKey}`}>
+          <Inline space="space.100">
+            <Button appearance="primary" onClick={runSeed} isDisabled={seeding}>
+              {seeding ? 'Building scenario…' : 'Load demo scenario'}
+            </Button>
+            <Button appearance="subtle" onClick={runClear} isDisabled={seeding}>
+              {clearing ? 'Clearing…' : 'Clear demo data'}
+            </Button>
+          </Inline>
+          {seedResult && seedResult.ok === false ? (
+            <SectionMessage appearance="error" title="Could not build scenario">
+              <Stack space="space.050">
+                {(seedResult.errors || []).map((e) => <Text key={e} size="small">{e}</Text>)}
+                {(seedResult.errors || []).length === 0 ? <Text size="small">Unknown failure.</Text> : null}
+              </Stack>
+            </SectionMessage>
+          ) : null}
+          {seedResult && seedResult.ok ? (
+            <SectionMessage
+              appearance={seedResult.confluenceAvailable ? 'success' : 'warning'}
+              title={`Scenario created in ${seedResult.projectKey}`}
+            >
               <Stack space="space.100">
                 <Text>
                   Open <Text weight="medium">{seedResult.startHere}</Text> in Jira and it will appear as an Andon Cord panel.
                   That is the root field failure — the panel traces everything else from it.
                 </Text>
-                <Text size="small">Also created 3 decision records in space {seedResult.spaceKey}.</Text>
+                {seedResult.confluenceAvailable ? (
+                  <Text size="small">Also created 3 decision records in space {seedResult.spaceKey}.</Text>
+                ) : (
+                  <Text size="small">
+                    Confluence was unavailable, so the 3 decision records were created as Jira issues instead.
+                    The Decisions tab works either way.
+                  </Text>
+                )}
+                {(seedResult.errors || []).length ? (
+                  <Text size="small">Partial: {(seedResult.errors || []).join(' · ')}</Text>
+                ) : null}
               </Stack>
             </SectionMessage>
           ) : null}
@@ -404,6 +533,11 @@ const SettingsView = ({ config, onSave, diagnosing, diagnosis, onDiagnose }) => 
                   </Stack>
                 </SectionMessage>
               ) : null}
+              {diagnosis.echoError ? (
+                <SectionMessage appearance="warning" title="Teamwork Graph error detail">
+                  <Text>{diagnosis.echoError}</Text>
+                </SectionMessage>
+              ) : null}
               {diagnosis.hint ? <Text size="small">{diagnosis.hint}</Text> : null}
             </Stack>
           ) : null}
@@ -424,6 +558,13 @@ const App = () => {
   const [published, setPublished] = useState(null);
   const [diagnosing, setDiagnosing] = useState(false);
   const [diagnosis, setDiagnosis] = useState(null);
+  const [scenarioRoot, setScenarioRoot] = useState(null);
+
+  useEffect(() => {
+    invoke('findScenarioRoot')
+      .then((r) => setScenarioRoot(r && r.issueKey ? r : null))
+      .catch(() => setScenarioRoot(null));
+  }, []);
 
   const load = useCallback(async () => {
     setState({ status: 'loading' });
@@ -508,7 +649,16 @@ const App = () => {
             <Heading size="medium" as="h2">Andon Cord</Heading>
             {statusLozenge(lineage.root.statusCategory)}
           </Inline>
-          <Text size="small" weight="medium">{lineage.root.key}</Text>
+          <Inline space="space.100" alignBlock="center" shouldWrap>
+            <Text size="small" weight="medium">{lineage.root.key}</Text>
+            {lineage.source === 'storage' ? (
+              <Lozenge appearance="default">Lineage: stored</Lozenge>
+            ) : lineage.health && lineage.health.graphStatus === 'ok' ? (
+              <Lozenge appearance="success">Lineage: Teamwork Graph</Lozenge>
+            ) : (
+              <Lozenge appearance="default">Lineage: none</Lozenge>
+            )}
+          </Inline>
           <Text>{lineage.root.summary}</Text>
         </Stack>
 
@@ -525,11 +675,26 @@ const App = () => {
               {hasNoLineage ? (
                 <EmptyState
                   header="This issue has no failure lineage yet"
-                  description="Andon traces failures through part revisions, supplier lots and failure modes. Add a label such as lot:L-2291 to this issue — or open the Settings tab and load the demo scenario to see it working immediately."
-                  primaryAction={<Button appearance="primary" onClick={load}>Re-check</Button>}
+                  description={
+                    scenarioRoot && scenarioRoot.why === 'seeded-root'
+                      ? `A demo scenario already exists in this project. Its root failure is ${scenarioRoot.issueKey} — open that issue to see the lineage, exposure and decisions.`
+                      : 'Andon traces failures through part revisions, supplier lots and failure modes. Add a label such as lot:L-2291 to this issue — or open the Settings tab and load the demo scenario to see it working immediately.'
+                  }
+                  primaryAction={
+                    scenarioRoot && scenarioRoot.why === 'seeded-root' ? (
+                      <Button
+                        appearance="primary"
+                        onClick={() => (window.location.href = `/browse/${scenarioRoot.issueKey}`)}
+                      >
+                        Open {scenarioRoot.issueKey}
+                      </Button>
+                    ) : (
+                      <Button appearance="primary" onClick={load}>Re-check</Button>
+                    )
+                  }
                 />
               ) : (
-                <LineageView lineage={lineage} />
+                <TabBoundary><LineageView lineage={lineage} /></TabBoundary>
               )}
             </Box>
           </TabPanel>
@@ -539,19 +704,21 @@ const App = () => {
               {hasNoLineage ? (
                 <Text>Exposure cannot be computed until this issue carries a lineage tag.</Text>
               ) : (
-                <ExposureView lineage={lineage} exposure={exposure} />
+                <TabBoundary><ExposureView lineage={lineage} exposure={exposure} /></TabBoundary>
               )}
             </Box>
           </TabPanel>
 
           <TabPanel>
             <Box paddingBlockStart="space.200">
-              <DecisionsView
-                lineage={lineage}
-                onPublish={publish}
-                publishing={publishing}
-                published={published}
-              />
+              <TabBoundary>
+                <DecisionsView
+                  lineage={lineage}
+                  onPublish={publish}
+                  publishing={publishing}
+                  published={published}
+                />
+              </TabBoundary>
             </Box>
           </TabPanel>
 

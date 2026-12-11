@@ -47,5 +47,43 @@ if (!JSX_TAG.test(ui)) { console.log('FAIL  src/index.jsx contains no JSX'); fai
 if (!/ForgeReconciler\.render/.test(ui)) { console.log('FAIL  src/index.jsx never calls ForgeReconciler.render'); fail++; }
 if (fail === 0) console.log(`OK    src/index.jsx (${ui.split('\n').length} lines, JSX + reconciler)`);
 
+// Demo data must reach Jira as real values. An unresolved template placeholder
+// is valid YAML-adjacent noise that Jira accepts silently, so it has to be
+// caught here: the exposure metric depends on these dates being real.
+const seederSrc = fs.readFileSync(path.join(SRC, 'lib', 'seeder.js'), 'utf8');
+const placeholderWrites = /labels:\s*spec\.labels\b/.test(seederSrc);
+if (placeholderWrites) {
+  console.log('FAIL  lib/seeder.js writes labels without resolveDates() — {{Dn}} placeholders would reach Jira');
+  fail++;
+} else if (/\{\{D\d+\}\}/.test(seederSrc) && !/resolveDates\(/.test(seederSrc)) {
+  console.log('FAIL  lib/seeder.js has {{Dn}} placeholders but never calls resolveDates()');
+  fail++;
+} else {
+  console.log('OK    seeder resolves date placeholders before writing labels');
+}
+
+// UI Kit 2's DynamicTable takes head={{ cells: [...] }} and rows=[{ key, cells }].
+// Passing a plain column map renders nothing and throws on mount, which shows up
+// as a blank tab rather than an error — so it is checked statically here.
+const uiSrc = fs.readFileSync(path.join(SRC, 'index.jsx'), 'utf8');
+const tableBlocks = uiSrc.split('<DynamicTable').slice(1);
+let badTable = 0;
+for (const block of tableBlocks) {
+  const headMatch = block.match(/head=\{\{([\s\S]*?)\}\}\s*\n/);
+  if (!headMatch || !/cells:\s*\[/.test(headMatch[1])) {
+    badTable++;
+  }
+  const rowsMatch = block.match(/rows=\{[\s\S]*?map\(\([^)]*\)\s*=>\s*\(\{([\s\S]*?)\}\)\)/);
+  if (rowsMatch && !/cells:\s*\[/.test(rowsMatch[1])) {
+    badTable++;
+  }
+}
+if (badTable) {
+  console.log(`FAIL  ${badTable} DynamicTable usage(s) missing the { cells: [...] } shape`);
+  fail++;
+} else if (tableBlocks.length) {
+  console.log(`OK    all ${tableBlocks.length} DynamicTable usages use the { cells: [...] } shape`);
+}
+
 if (fail) console.log(`\n${fail} structural problem(s). Backend files must contain no JSX.`);
 process.exit(fail === 0 ? 0 : 1);

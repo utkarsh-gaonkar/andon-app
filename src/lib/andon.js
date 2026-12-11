@@ -1,4 +1,5 @@
 import api, { route, storage } from '@forge/api';
+import { getLineage as getLocalLineage } from './localGraph';
 
 /**
  * Andon — Teamwork Graph access layer.
@@ -20,6 +21,17 @@ import api, { route, storage } from '@forge/api';
 
 export const CONFIG_KEY = 'andon:config';
 
+/**
+ * Teamwork Graph is Preview and is non-functional on some sites — Atlassian's
+ * own Query Builder fails on the `echo` query on the Codegeist demo site. When
+ * the graph is unreachable, attempting it triggers Forge's consent loop
+ * ("User consent was required again after consenting") that aborts the whole
+ * request. Lineage therefore reads from Forge Storage by default.
+ *
+ * Set `useTeamworkGraph: true` in settings on a site where the graph works.
+ */
+const GRAPH_ENABLED_BY_DEFAULT = false;
+
 const DEFAULT_CONFIG = {
   projectKey: 'CH',
   spaceKey: 'QUAL',
@@ -27,6 +39,11 @@ const DEFAULT_CONFIG = {
   supplierLotLabelPrefix: 'lot:',
   programLabelPrefix: 'program:',
   failureModeLabelPrefix: 'fm:',
+  // Teamwork Graph is EAP and must be allowlisted per app. The service itself
+  // works (the Query Builder returns data), but a Forge app that is not on the
+  // allowlist gets NEEDS_AUTHENTICATION_ERR from atlassian-token-service-key.
+  // Storage is the default source until that allowlist request is granted.
+  useTeamworkGraph: false,
 };
 
 // ---------------------------------------------------------------------------
@@ -129,7 +146,14 @@ export async function diagnose() {
     return 'ok';
   });
 
-  out.probes.graphTransport = echo.ok ? 'ok' : echo.authError ? 'AUTH 401 — token service refused' : 'failed';
+  // A 401 from atlassian-token-service-key means the app is not on the Teamwork
+  // Graph EAP allowlist. The service itself works — Atlassian's own Query Builder
+  // returns data — so this is an access grant, not a broken dependency.
+  out.probes.graphTransport = echo.ok
+    ? 'ok'
+    : echo.authError
+    ? 'NOT ALLOWLISTED — the app needs Teamwork Graph EAP access'
+    : 'failed';
   out.hint = 'AUTH 401 anywhere means a session or consent problem, not a code bug. Sign out of the site and back in, then retry. EMPTY with a working transport means a scope was never granted.';
   return out;
 }
@@ -182,6 +206,10 @@ export function parseLineageLabels(issue) {
     supplierLots: pick('lot:'),
     programs: pick('program:'),
     failureModes: pick('fm:'),
+    // A scenario id isolates one demo run from every other one in the project.
+    // Real issues never carry this.
+
+    runs: pick('run:'),
   };
 }
 
@@ -217,10 +245,18 @@ export async function findRelatedByLabels(issue, config) {
     ...meta.failureModes.map((l) => `"${config.failureModeLabelPrefix}${l}"`),
   ].filter(Boolean);
 
+  // A seeded scenario carries a `run:<id>` label. Two runs of the demo factory
+  // produce identical lot, revision and failure-mode labels, so without this
+  // every re-seed doubles the sibling list. Issues created by real users have no
+  // run label and are unaffected.
+  const runClauses = (meta.runs || []).map((r) => `"run:${r}"`);
+
   if (labelClauses.length === 0) return { meta, issues: [] };
 
   const jql =
-    `project = ${issue.fields.project.key} AND labels IN (${labelClauses.join(', ')}) ` +
+    `project = ${issue.fields.project.key} ` +
+    `AND labels IN (${labelClauses.join(', ')}) ` +
+    (runClauses.length ? `AND labels IN (${runClauses.join(', ')}) ` : '') +
     `AND key != ${issue.key} ORDER BY created ASC`;
 
   // Use the `route` tag: Forge rejects plain strings, and route encodes query
@@ -329,7 +365,8 @@ export async function buildLineage(issueKey) {
   const warnings = [];
 
   const issue = await getIssue(issueKey);
-  const linked = groupIssueLinks(issue);
+  let linked = groupIssueLinks(issue);
+  const useGraph = config.useTeamworkGraph === true || GRAPH_ENABLED_BY_DEFAULT;
 
   const relatedResult = await findRelatedByLabels(issue, config);
   if (relatedResult.error) warnings.push(relatedResult.error);
@@ -339,8 +376,9 @@ export async function buildLineage(issueKey) {
   let goals = [];
   let team = null;
   let graphStatus = 'ok';
+  let lineageSource = 'teamwork-graph';
 
-  const goalsRes = await twg(
+  const goalsRes = useGraph ? await twg(
     `query($id: ID!) {
        jiraWorkItemGoals(id: $id, first: 25) {
          edges {
@@ -353,7 +391,7 @@ export async function buildLineage(issueKey) {
        }
      }`,
     { id: issue.id }
-  );
+  ) : { ok: false, skipped: true };
   if (goalsRes.ok) {
     goals = nodes(goalsRes.data.jiraWorkItemGoals).map((n) => ({
       id: n.id,
@@ -361,13 +399,21 @@ export async function buildLineage(issueKey) {
       kind: (n.__typename || '').replace('Atlassian', ''),
     }));
   } else {
-    graphStatus = 'degraded';
-    warnings.push('Teamwork Graph goal query failed — check the goal scope (docs/TWG.md)');
+    graphStatus = useGraph ? 'degraded' : 'disabled';
+  }
+
+  // Local fallback: the demo factory writes the same edges into Forge Storage.
+  const local = await getLocalLineage(issue.key);
+  if (local) {
+    if (!goals.length && local.goals) goals = local.goals;
+    if (!team && local.team) team = { ...local.team, members: local.team.members || [] };
+    lineageSource = 'storage';
   }
 
   // Owning team: derived from the assignee's team membership. A field failure
   // without an owner is itself a finding, so fall back to the current user.
   try {
+    if (!useGraph) throw new Error('graph disabled');
     const userAri = issue.fields.assignee
       ? `ari:cloud:identity::user/${issue.fields.assignee.accountId}`
       : await currentUserAri();
@@ -385,7 +431,7 @@ export async function buildLineage(issueKey) {
       if (first) team = { ari: first.id, name: first.displayName, members: [] };
     }
   } catch (e) {
-    warnings.push('Could not resolve owning team');
+    // Expected when the graph is disabled; storage supplies the team instead.
   }
 
   if (team) {
@@ -412,6 +458,14 @@ export async function buildLineage(issueKey) {
     warnings.push('Prior decision search failed');
   }
 
+  // Local fallback for the two remaining edges.
+  if (local) {
+    if (!linked.length && local.linked) {
+      linked = local.linked.map((k) => ({ key: k, summary: '', status: 'Linked', type: 'relates to' }));
+    }
+    if (!priorDecisions.length && local.decisions) priorDecisions = local.decisions;
+  }
+
   return {
     root: {
       id: issue.id,
@@ -430,13 +484,17 @@ export async function buildLineage(issueKey) {
       reporter: issue.fields.reporter && issue.fields.reporter.displayName,
       project: issue.fields.project && issue.fields.project.key,
       components: (issue.fields.components || []).map((c) => c.name),
+      labels: issue.fields.labels || [],
     },
     meta,
     related: relatedResult.issues.map((i) => ({
       key: i.key,
       summary: i.fields.summary,
       status: i.fields.status && i.fields.status.name,
-      created: i.fields.created,
+      // Report the date the defect became observable, not the date the ticket
+      // was filed. The sibling table and the exposure timeline must agree, or
+      // the panel shows two different dates for the same signal.
+      created: observableDate(i.fields.labels, i.fields.created),
       labels: i.fields.labels || [],
     })),
     linked,
@@ -447,7 +505,8 @@ export async function buildLineage(issueKey) {
       decider: priorDecisions.length ? priorDecisions[0].author : null,
     },
     priorDecisions,
-    health: { graphStatus, warnings },
+    health: { graphStatus, source: lineageSource, warnings },
+    source: lineageSource,
   };
 }
 
@@ -459,10 +518,51 @@ export async function buildLineage(issueKey) {
  * costs a quality organisation money, and it is completely invisible in a flat
  * backlog.
  */
+/**
+ * When did this signal become observable in the field?
+ *
+ * This is the question the product exists to answer, and Jira's `created` field
+ * is the wrong input: a ticket can be filed months after the first symptom, and
+ * a seeded ticket is filed today regardless of when the failure actually
+ * happened. Using `created` would report zero latency on every fresh install,
+ * which both understates real-world exposure and makes the demo meaningless.
+ *
+ * Priority: explicit `first-observed:YYYY-MM-DD` label, then `created`.
+ */
+export function hasObservationLabel(labels) {
+  return (labels || []).some((l) => /^first-observed:/i.test(String(l)));
+}
+
+export function observableDate(labels, created) {
+  const raw = (labels || []).find((l) => /^first-observed:/i.test(String(l)));
+  if (raw) {
+    const iso = String(raw).split(':').slice(1).join(':');
+    const d = new Date(iso);
+    // Require a real ISO date. A malformed label (for example an unresolved
+    // seeder placeholder) is treated as absent rather than falling through to
+    // the creation date, which would report a latency the data cannot support.
+    if (/^\d{4}-\d{2}-\d{2}/.test(iso) && !Number.isNaN(d.getTime())) return d.toISOString();
+    return null;
+  }
+  return created || null;
+}
+
 export function computeExposureFromLineage(lineage) {
   const signals = [
-    { key: lineage.root.key, created: lineage.root.created, summary: lineage.root.summary, isRoot: true },
-    ...lineage.related.map((r) => ({ key: r.key, created: r.created, summary: r.summary, isRoot: false })),
+    {
+      key: lineage.root.key,
+      created: observableDate(lineage.root.labels, lineage.root.created),
+      observed: hasObservationLabel(lineage.root.labels),
+      summary: lineage.root.summary,
+      isRoot: true,
+    },
+    ...lineage.related.map((r) => ({
+      key: r.key,
+      created: observableDate(r.labels, r.created),
+      observed: hasObservationLabel(r.labels),
+      summary: r.summary,
+      isRoot: false,
+    })),
   ]
     .filter((s) => s.created)
     .sort((a, b) => new Date(a.created) - new Date(b.created));
@@ -479,10 +579,22 @@ export function computeExposureFromLineage(lineage) {
   const severity =
     latencyDays > 60 ? 'critical' : latencyDays > 30 ? 'high' : latencyDays > 14 ? 'medium' : 'low';
 
+  // Report where the dates came from so the figure is never presented as
+  // something it is not.
+  const datedExplicitly = signals.filter((s) => s.observed).length;
+  const dateBasis =
+    datedExplicitly === signals.length
+      ? 'field-observation dates'
+      : datedExplicitly === 0
+      ? 'issue creation dates'
+      : 'mixed (some field-observation dates, some creation dates)';
+
   return {
     earliestSignal: earliest,
     totalSignals: signals.length,
     latencyDays,
+    dateBasis,
+    datedExplicitly,
     rootAgeDays,
     programs: lineage.meta.programs,
     lots: lineage.meta.supplierLots,

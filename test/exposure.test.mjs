@@ -3,7 +3,7 @@
  * Runs the real lib/andon.js against a mocked @forge/api so we can prove the
  * latency math without a live site.
  */
-import { computeExposureFromLineage, parseLineageLabels, groupIssueLinks, findRelatedByLabels } from './build/lib.mjs';
+import { computeExposureFromLineage, parseLineageLabels, groupIssueLinks, findRelatedByLabels, observableDate } from './build/lib.mjs';
 
 const daysAgo = (n) => new Date(Date.now() - n * 86400000).toISOString();
 
@@ -61,6 +61,69 @@ check('handles outward and inward links', links.map((l) => l.key), ['CH-2', 'CH-
 const empty = computeExposureFromLineage({ ...lineage, related: [], root: { ...lineage.root, created: null } });
 check('empty lineage degrades safely', empty.totalSignals, 0);
 check('empty lineage has zero latency', empty.latencyDays, 0);
+
+
+
+// --- Observable-date handling --------------------------------------------
+// Regression guard: the exposure engine must not be driven by Jira's `created`
+// field, which reports zero latency on any freshly seeded site. The demo
+// factory writes `first-observed:YYYY-MM-DD` labels instead.
+const dated = (key, days, root = false) => ({
+  key,
+  summary: key,
+  created: new Date().toISOString(),
+  labels: [`first-observed:${new Date(Date.now() - days * 86400000).toISOString().slice(0, 10)}`],
+});
+
+const chronological = {
+  root: dated('ROOT', 92, true),
+  related: [dated('A', 74), dated('B', 187), dated('C', 61)],
+  meta: { programs: ['CH42'], supplierLots: ['L-2291'], partRevisions: ['B'] },
+};
+
+const ledger = {
+  root: { key: 'ROOT', summary: 'ROOT', created: new Date().toISOString(), labels: ['field-failure'] },
+  related: [{ key: 'A', summary: 'A', created: new Date().toISOString(), labels: [] }],
+  meta: { programs: ['CH'], supplierLots: ['L'], partRevisions: [] },
+};
+
+check('first-observed labels drive latency', computeExposureFromLineage(chronological).latencyDays >= 187, true);
+check('earliest signal is the oldest observation', computeExposureFromLineage(chronological).earliestSignal.key, 'B');
+check('date basis reports field observations', computeExposureFromLineage(chronological).dateBasis, 'field-observation dates');
+check('severity is critical past 60 days of exposure', computeExposureFromLineage(chronological).severity, 'critical');
+check('timeline offsets ascend from the earliest', (() => {
+  const t = computeExposureFromLineage(chronological).timeline;
+  return t[0].dayOffset === 0 && t.every((x, i) => i === 0 || x.dayOffset >= t[i - 1].dayOffset);
+})(), true);
+check('without labels latency is zero, not fabricated', computeExposureFromLineage(ledger).latencyDays, 0);
+check('without labels the basis says creation dates', computeExposureFromLineage(ledger).dateBasis, 'issue creation dates');
+check(
+  'a malformed first-observed label is ignored, not treated as a creation date',
+  computeExposureFromLineage({
+    root: { key: 'R', summary: 'R', created: new Date().toISOString(), labels: ['first-observed:{{D187}}'] },
+    related: [],
+    meta: { programs: ['P'], supplierLots: ['L'], partRevisions: [] },
+  }).totalSignals,
+  0
+);
+check(
+  'parses a scenario run id',
+  parseLineageLabels({ fields: { labels: ['fm:bracket-crack', 'run:ab12cd'] } }).runs,
+  ['ab12cd']
+);
+check(
+  'issues without a run label parse as an empty run list',
+  parseLineageLabels({ fields: { labels: ['fm:bracket-crack', 'lot:L-1'] } }).runs,
+  []
+);
+check(
+  'a sibling with a first-observed label reports the observation date, not creation',
+  (() => {
+    const iso = observableDate(['first-observed:2026-06-07'], '2026-12-11T09:00:00.000Z');
+    return iso.slice(0, 10);
+  })(),
+  '2026-06-07'
+);
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail === 0 ? 0 : 1);

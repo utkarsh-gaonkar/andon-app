@@ -162,13 +162,13 @@ permissions:
     - search:confluence
     - write:confluence-content
     - storage:app
-    # Teamwork Graph — per-object-type scopes (see SETUP.md)
-    - read:graph:issue:jira
-    - read:graph:project:jira
+    # Teamwork Graph (EAP). Required for the graph adapter, which activates when
+    # the app is allowlisted and `useTeamworkGraph` is enabled in settings.
+    # Scopes are declared now so a single redeploy works if access is granted.
     - read:graph:user:atlassian
     - read:graph:team:atlassian
     - read:graph:goal:atlassian
-    - read:graph:page:confluence
+    - read:graph:issue:jira
 
 app:
   id: ari:cloud:ecosystem::app/fccf0dfc-3ad5-4029-ad94-35fdd10a13c9
