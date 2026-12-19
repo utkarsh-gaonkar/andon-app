@@ -17,7 +17,13 @@ Field failures take weeks to triage because the evidence is scattered across six
 - [x] Best Agents — Rovo/Assignable agents
 - [x] Best app with Atlassian MCP
 - [x] Best Marketplace published app
-- [ ] ~~Best apps with Teamwork Graph integration~~ — **not claimed, deliberately.** See "How it models failure lineage" below. We do not claim a capability we cannot demonstrate on a judge's site.
+- [ ] **Best apps with Teamwork Graph integration** — *conditional.*
+
+Atlassian's brief for this prize is: "Connect data into the graph **or consume it from the API**." Andon does the second: it queries the graph with curated Teamwork Graph queries (`jiraWorkItemGoals`, `atlassianUserInTeams`, `atlassianTeamMembers`). The adapter is written, and the app ships a settings toggle so it activates the moment access is granted.
+
+What it cannot do today is *demonstrate* that, because Teamwork Graph is EAP and requires **per-app allowlisting**. On my development site Atlassian's own Query Builder returns 21 results for the same site and user, while the Forge app receives `NEEDS_AUTHENTICATION_ERR` from `atlassian-token-service-key` — the service works, the app is not yet on the allowlist. A support request is filed.
+
+**Claim it only if the ticket is granted before the deadline. Otherwise do not.** Ticking a box for a capability a judge cannot see tested is the one thing that would turn a strong submission into a dishonest one. See "How it models failure lineage" below for the technical detail, which is written to stand on its own merit either way.
 
 ---
 

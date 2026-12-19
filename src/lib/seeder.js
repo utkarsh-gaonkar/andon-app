@@ -1,5 +1,5 @@
 import api, { route, assumeTrustedRoute } from '@forge/api';
-import { getConfig, setConfig } from './andon';
+import { getConfig, setConfig, createConfluencePage, resolveWritableSpace } from './andon';
 import { putLineage } from './localGraph';
 
 /**
@@ -172,19 +172,15 @@ async function resolveProject(preferred) {
   );
 }
 
-/** Pick a Confluence space we can write to. */
+/**
+ * Pick a Confluence space we can write to. Delegates to the shared v2 helper
+ * so the seed surfaces the same actionable scope/410 messages as the panel.
+ * If Confluence is unreachable the seed continues without it (Jira fallback).
+ */
 async function resolveSpace(preferred) {
-  const res = await api.asUser().requestConfluence(route`/wiki/rest/api/space?limit=50`);
-  if (res.ok) {
-    const json = await res.json();
-    const spaces = json.results || [];
-    const match =
-      spaces.find((s) => s.key === preferred) ||
-      spaces.find((s) => s.type === 'global') ||
-      spaces[0];
-    if (match) return match.key;
-  }
-  throw new Error('No Confluence space available to seed into.');
+  const key = await resolveWritableSpace(preferred);
+  if (!key) throw new Error('No Confluence space available to seed into.');
+  return key;
 }
 
 /** Find an issue type we are allowed to create in this project. */
@@ -248,26 +244,13 @@ export async function seedDemoData() {
   log.push(`Scenario id: ${runId}`);
 
   // --- Confluence first (when available): the decision records feed the panel ---
+  // Page creation goes through the shared v2 helper (v1 POST /content → 410).
   for (const page of spaceKey ? DECISION_PAGES : []) {
     try {
-      const res = await api.asUser().requestConfluence(route`/wiki/rest/api/content`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          type: 'page',
-          title: page.title,
-          space: { key: spaceKey },
-          body: { storage: { value: page.body, representation: 'storage' } },
-        }),
-      });
-      if (res.ok) {
-        const p = await res.json();
-        log.push(`Created page: ${p.title}`);
-      } else {
-        log.push(`Page skipped (may already exist): ${page.title}`);
-      }
+      const p = await createConfluencePage(spaceKey, page.title, page.body);
+      log.push(`Created page: ${p.title}`);
     } catch (e) {
-      log.push(`Page failed: ${page.title} — ${e.message}`);
+      log.push(`Page skipped: ${page.title} — ${e.message.slice(0, 120)}`);
     }
   }
 

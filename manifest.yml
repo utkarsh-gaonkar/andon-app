@@ -158,9 +158,15 @@ permissions:
     - write:jira-work
     - read:jira-user
     # Confluence: read content, search it, and write quality alerts
+    # Classic scopes cover CQL search (v1 search endpoints still live).
     - read:confluence-content.all
     - search:confluence
     - write:confluence-content
+    # Granular scopes for the v2 API — Atlassian is removing v1 content/space
+    # endpoints (HTTP 410 Gone), so page create + space list use /wiki/api/v2/.
+    - read:space:confluence
+    - read:page:confluence
+    - write:page:confluence
     - storage:app
     # Teamwork Graph (EAP). Required for the graph adapter, which activates when
     # the app is allowlisted and `useTeamworkGraph` is enabled in settings.

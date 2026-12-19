@@ -1,12 +1,13 @@
 # Andon — video script
 
-**Target: 4:30. Hard cap 5:00.** Public on YouTube, unlisted is not allowed by the rules.
+**Target: 3:45. Hard cap 5:00.** Built on `CLSD-77`, verified 11 Dec: 188 days, 8 signals, dates from field observations. Public on YouTube, unlisted is not allowed by the rules.
 Record at 1920×1080, browser zoomed to 110% so text is readable in the embedded player.
 
 Open these tabs before you start, in this order, so nothing loads on camera:
 
-1. `CLSD-11` — the root failure, Failure lineage panel **expanded** on the Lineage tab
-2. `CLSD-18` — CAPA-118
+1. `CLSD-77` — the root failure, Failure lineage panel **expanded** on the Lineage tab
+2. `CLSD-79` — the earliest signal (2026-06-07)
+3. `CLSD-84` — a sibling with a different date
 3. Rovo chat, empty
 4. A blank Confluence page
 
@@ -40,9 +41,13 @@ Point at the sibling list.
 
 > "But the number that matters isn't the count. It's this one.
 >
-> This failure was first observable **one hundred and eighty-seven days ago**. The organisation has been looking at these seven signals **one at a time** for six months."
+> This failure was first observable on the seventh of June. It reached the failure report in September. Nobody looked at these eight signals as one problem until December.
+>
+> That's one hundred and eighty-eight days."
 
-Hold on the severity lozenge and the timeline for a full three seconds. **This is the shot that wins or loses the submission.** Do not talk over it.
+Then **stop talking for three seconds** and let the timeline sit on screen: `+0 / +95 / +166`.
+
+**This is the shot that wins or loses the submission.** Do not talk over it.
 
 ---
 
@@ -56,7 +61,9 @@ Hold on the severity lozenge and the timeline for a full three seconds. **This i
 
 ---
 
-## 1:25–1:55 — The alert
+## 1:25–1:55 — The alert — **CUT IF CONFLUENCE STILL REFUSES CONSENT**
+
+If the alert fails, skip to 1:55 and lose 30 seconds. Do not narrate a broken button.
 
 **On screen:** click **Generate quality alert**. Show the generated content, then the Confluence page.
 
@@ -76,9 +83,9 @@ Let the agent's answer land on screen. If it fails live, cut and re-record this 
 
 ---
 
-## 2:35–3:05 — MCP
+## 2:35–3:05 — MCP — **CUT UNLESS VERIFIED**
 
-**On screen:** `skill.md` in an editor, then the MCP endpoint URL.
+Only record this segment if the MCP tools list appeared and a call returned data. Otherwise skip straight to 3:05. A segment that shows an error is worse than no segment.
 
 > "And because the same actions are exposed as MCP tools, an engineer working in Claude or Cursor can pull the same lineage into their own workflow — no Jira tab, no context switching."
 
@@ -127,7 +134,7 @@ Show the endpoint:
 ## Before you hit record
 
 - [ ] `CLSD-11` panel expanded, Lineage tab loaded
-- [ ] Exposure tab shows a real day count (not 0, not an empty state)
+- [ ] Exposure reads **188 days / 8 signals / field-observation dates**
 - [ ] Decisions tab shows 3 records
 - [ ] Quality alert generates without an error
 - [ ] Rovo agent responds to the prompt

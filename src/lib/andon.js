@@ -139,11 +139,12 @@ export async function diagnose() {
   });
 
   out.probes.confluenceRest = await probe(async () => {
-    const r = await api.asUser().requestConfluence(route`/wiki/rest/api/space?limit=1`);
+    const r = await api.asUser().requestConfluence(route`/wiki/api/v2/spaces?limit=1`);
     if (r.status === 401) return 'AUTH 401 — session or consent problem';
-    if (r.status === 403) return 'AUTH 403 — scope not granted (search:confluence / read:confluence-content.all)';
+    if (r.status === 403) return 'AUTH 403 — scope not granted (read:space:confluence)';
+    if (r.status === 410) return 'HTTP 410 — v1 API removed, v2 migration required';
     if (!r.ok) return `HTTP ${r.status}`;
-    return 'ok';
+    return 'ok (v2)';
   });
 
   // A 401 from atlassian-token-service-key means the app is not on the Teamwork
@@ -331,19 +332,88 @@ function classifyDecision(title = '') {
 
 const escapeCql = (s) => String(s).replace(/["\\]/g, ' ');
 
+/**
+ * Pick a Confluence space we can actually write to — via the v2 API.
+ * Atlassian has been removing v1 endpoints (`/wiki/rest/api/space`,
+ * `/wiki/rest/api/content`) with HTTP 410 Gone, so everything that lists or
+ * writes spaces/pages goes through `/wiki/api/v2/` now.
+ */
+/** Translate a non-ok v2 space response into an actionable message. */
+function spaceListError(status) {
+  if (status === 401 || status === 403) {
+    return new Error(
+      `Confluence spaces HTTP ${status} — granular v2 scopes not granted yet. ` +
+        `Run: forge install --upgrade -p Confluence -s one-atlas-gmly.atlassian.net -e development`
+    );
+  }
+  if (status === 410) {
+    return new Error('Confluence spaces HTTP 410 — v1 API removed; this build must use /wiki/api/v2');
+  }
+  return new Error(`Confluence spaces list failed (HTTP ${status})`);
+}
+
+export async function resolveWritableSpace(preferred) {
+  const res = await api.asUser().requestConfluence(route`/wiki/api/v2/spaces?limit=25`);
+  if (!res.ok) throw spaceListError(res.status);
+  const json = await res.json();
+  const spaces = json.results || [];
+  const match =
+    spaces.find((s) => s.key === preferred) ||
+    spaces.find((s) => s.type === 'global') ||
+    spaces[0];
+  return match ? match.key : null;
+}
+
+/** Resolve a space key to its v2 numeric id (v2 pages require the id). */
+async function resolveSpaceId(spaceKey) {
+  const res = await api.asUser().requestConfluence(
+    route`/wiki/api/v2/spaces?keys=${spaceKey}&limit=1`
+  );
+  if (res.status === 404) return null; // unknown key — caller falls back
+  if (!res.ok) throw spaceListError(res.status);
+  const json = await res.json();
+  if (json.results && json.results[0]) return json.results[0].id;
+  return null;
+}
+
 export async function createConfluencePage(spaceKey, title, storageBody) {
-  const res = await api.asUser().requestConfluence(route`/wiki/rest/api/content`, {
+  // v2 identifies spaces by numeric id; resolve it first, with a live-space
+  // fallback so a stale configured key still lands the page somewhere real.
+  let spaceId = await resolveSpaceId(spaceKey);
+  if (!spaceId) {
+    const fallback = await resolveWritableSpace(null);
+    if (fallback) {
+      spaceKey = fallback;
+      spaceId = await resolveSpaceId(spaceKey);
+    }
+  }
+  if (!spaceId) {
+    throw new Error(`No writable Confluence space found for "${spaceKey}"`);
+  }
+  const res = await api.asUser().requestConfluence(route`/wiki/api/v2/pages`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({
-      type: 'page',
+      spaceId,
+      status: 'current',
       title,
-      space: { key: spaceKey },
-      body: { storage: { value: storageBody, representation: 'storage' } },
+      body: { representation: 'storage', value: storageBody },
     }),
   });
   if (!res.ok) {
     const text = await res.text();
+    // Duplicate title is a success from the user's point of view: the alert
+    // page already exists (a second click, or a re-record). Fetch it and
+    // return it as the created page instead of erroring.
+    if (res.status === 400 && /already exists/i.test(text)) {
+      const existing = await api.asUser().requestConfluence(
+        route`/wiki/api/v2/pages?space-id=${spaceId}&title=${title}&limit=1`
+      );
+      if (existing.ok) {
+        const json = await existing.json();
+        if (json.results && json.results[0]) return json.results[0];
+      }
+    }
     throw new Error(`Confluence create failed (HTTP ${res.status}): ${text.slice(0, 300)}`);
   }
   return res.json();

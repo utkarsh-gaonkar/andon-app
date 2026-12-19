@@ -86,11 +86,9 @@ resolver.define('publishQualityAlert', async (req) => {
   const exposure = computeExposureFromLineage(lineage);
 
   const title = `Quality Alert — ${lineage.root.key}: ${lineage.root.summary}`.slice(0, 240);
-  const page = await createConfluencePage(
-    config.spaceKey,
-    title,
-    renderAlertStorage(lineage, exposure)
-  );
+  // createConfluencePage resolves the space key to a v2 space id itself and
+  // falls back to any writable space if the configured one is stale.
+  const page = await createConfluencePage(config.spaceKey, title, renderAlertStorage(lineage, exposure));
 
   return { id: page.id, title: page.title, url: page._links && page._links.webui };
 });

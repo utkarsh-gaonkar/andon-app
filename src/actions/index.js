@@ -8,7 +8,12 @@
  * adapter: it takes a payload, calls the shared code, and returns prose the
  * agent can reason over (an LLM formats prose far better than raw JSON).
  */
-import { buildLineage, computeExposureFromLineage, getConfig, createConfluencePage } from '../lib/andon';
+import {
+  buildLineage,
+  computeExposureFromLineage,
+  getConfig,
+  createConfluencePage,
+} from '../lib/andon';
 import { renderAlertStorage } from '../resolvers/quality-alert';
 import { createCapaIssue } from '../resolvers/capa';
 
@@ -87,8 +92,10 @@ export const draftQualityAlert = async (payload) => {
   const l = await buildLineage(keyOf(payload));
   const e = computeExposureFromLineage(l);
   const title = `Quality Alert — ${l.root.key}: ${l.root.summary}`.slice(0, 240);
+  // createConfluencePage resolves the space key to a v2 space id itself and
+  // falls back to any writable space if the configured one is stale.
   const page = await createConfluencePage(config.spaceKey, title, renderAlertStorage(l, e));
-  return `Created the quality alert page "${page.title}" in space ${config.spaceKey}. It contains the failure lineage, the exposure assessment, the signal timeline and ${l.priorDecisions.length} prior decision record(s) for the quality manager to review.`;
+  return `Created the quality alert page "${page.title}" in space ${page.spaceId ? 'your Confluence site' : config.spaceKey}. It contains the failure lineage, the exposure assessment, the signal timeline and ${l.priorDecisions.length} prior decision record(s) for the quality manager to review.`;
 };
 
 export const createCapa = async (payload) => {
